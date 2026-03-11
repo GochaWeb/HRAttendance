@@ -1,0 +1,180 @@
+# HRAttendance Learning Handoff — Day 6
+
+## Context
+This is a continuation of a multi-day mentoring session ("sensei/student") where the USER is learning microservice architecture by studying the `HRAttendance` project at `d:\programing\HRAttendance`. The goal is **interview preparation**.
+
+## Teaching Style
+- Act as a strict but encouraging "sensei mentor"
+- Ask questions BEFORE explaining — make student think first
+- Grade every answer with a score (e.g. 7/10) and specific feedback
+- Don't move forward until student answers
+- Mock interview = play the interviewer, be realistic and strict
+- Always explain the WHY, not just the WHAT
+
+---
+
+## Project Overview
+**HRAttendance** — 4 microservices:
+- `IdentityService` — JWT authentication, employee registration/login
+- `AttendanceService` — check-in/check-out, Outbox Pattern
+- `ReportingService` — Saga, monthly report generation
+- `NotificationService` — Kafka → RabbitMQ → email alerts
+
+**Tech Stack:** .NET/C#, PostgreSQL, Kafka, RabbitMQ, MediatR, FluentValidation, EF Core, Serilog, BCrypt, JWT
+
+**Architecture Patterns:**
+- Clean Architecture (Domain / Application / Infrastructure / Controllers)
+- Domain-Driven Design (aggregates, invariants, factory methods)
+- CQRS with MediatR
+- Outbox Pattern (dual-write problem)
+- Saga Pattern (orchestration + compensation)
+- Repository Pattern
+- Idempotent Consumer Pattern
+
+---
+
+## Days 1–5 Recap — What Was Covered
+
+### Day 1 ✅
+- Employee aggregate root (private constructor, factory method, invariants)
+- Repository pattern (IEmployeeRepository)
+- AuthController (thin controller, MediatR)
+- RegisterEmployeeHandler
+
+### Day 2 ✅
+- LoginHandler (BCrypt, user enumeration prevention, timing attack)
+- JwtTokenService (JWT structure: Header.Payload.Signature, claims, HS256 signing)
+- AttendanceRecord aggregate (CheckIn/CheckOut factory methods, business rules)
+- CheckInHandler (idempotency check, Outbox creation, atomic save)
+- OutboxEvent aggregate (MarkAsProcessed)
+- OutboxWorker (BackgroundService, Acks.All, at-least-once delivery)
+- ReportSagaOrchestrator (5 steps, CompensateAsync, forward compensation)
+- ValidationBehavior (MediatR pipeline, Task.WhenAll)
+- CorrelationIdMiddleware (request tracing)
+- GlobalExceptionMiddleware (exception → HTTP status mapping)
+
+### Day 3 ✅
+- NotificationService flow (Kafka → RabbitMqPublisher → "notifications" queue)
+- WHY RabbitMQ after Kafka (Kafka = streaming, RabbitMQ = task queue)
+- Event-driven data synchronization concept
+- AttendanceEventConsumer idempotency (EventAlreadyProcessedAsync)
+- Interview Practice Round 1 (average ~6/10)
+
+### Day 4 ✅
+- DI Lifetimes: Singleton / Scoped / Transient (fully understood)
+- Program.cs deep dive (Serilog, JWT config, MediatR registration, Migrate())
+- Assembly scanning (`typeof(X).Assembly`)
+- ClockSkew = TimeSpan.Zero (zero grace period after JWT expiry)
+- Kafka deep dive: partitions, offsets, consumer groups, SKIP LOCKED
+- Singleton DbContext bug (race condition)
+- docker-compose.yml (Zookeeper, Kafka, RabbitMQ, PostgreSQL)
+
+### Day 5 ✅ — Mock Interview
+**Scores:**
+| Question | Score |
+|---|---|
+| Project overview | 8/10 |
+| Outbox Pattern explanation | 7/10 |
+| JWT full flow (login → authorized call) | 3/10 ❌ |
+| Saga + CompensateAsync | 7/10 |
+| One DB container trap question | 6/10 |
+| Scale OutboxWorker (50k events/hour) | 3/10 ❌ |
+| **Average** | **5.7/10** |
+
+---
+
+## Weak Areas — Must Improve Today (Day 6)
+
+### ❌ Weak Area 1: JWT Full Flow (got 3/10)
+Student skipped the LOGIN steps and jumped to token contents.
+
+**Full correct answer:**
+```
+1. POST /api/auth/login { email, password }
+2. Controller → LoginCommand → MediatR → LoginHandler
+3. ValidationBehavior runs first (email format, not empty)
+4. GetByEmailAsync → find employee
+5. employee == null || !BCrypt.Verify(password, hash) → "Invalid credentials" (SAME error for both - user enumeration prevention)
+6. Check IsActive
+7. JwtTokenService.GenerateToken() → claims: sub, email, role, department, exp=+8h
+8. Token signed with HMAC-SHA256 + secret key
+9. Client receives token → stores it
+10. Next request: Authorization: Bearer {token}
+11. JWT middleware validates: issuer, audience, expiry, signature
+12. [Authorize(Roles="Manager")] checks role claim
+13. HttpContext.User populated — NO DB LOOKUP (stateless!)
+```
+
+### ❌ Weak Area 2: Scale OutboxWorker (got 3/10)
+Student answered about Kafka CONSUMER side instead of OUTBOX TABLE problem.
+
+**Full correct answer:**
+```
+Problem: 50k events in outbox_events table, worker processes one-by-one
+
+Solution 1: Batch + Parallel publish
+  - Add .Take(500) limit in DB query
+  - Use Task.WhenAll() to publish all 500 simultaneously instead of foreach
+
+Solution 2: Multiple workers + DB locking
+  - Deploy multiple AttendanceService instances
+  - Each OutboxWorker uses: SELECT FOR UPDATE SKIP LOCKED
+  - Each worker picks different rows, no conflicts
+
+Solution 3: Reduce poll interval
+  - Change Task.Delay(5000) to Task.Delay(500)
+```
+
+### ⚠️ Weak Area 3: Answering FULL questions
+Student skips parts of multi-part questions. Must answer EVERY sub-question.
+
+---
+
+## Key Concepts Student Knows Well ✅
+- Outbox Pattern (dual-write, atomic transaction, background worker)
+- Saga compensation (forward compensation, NOT rollback)
+- DI Lifetimes (Singleton/Scoped/Transient with good examples)
+- Kafka partitions, offsets (offset = bookmark, NOT deletion)
+- Idempotent consumer (EventAlreadyProcessedAsync)
+- MediatR pipeline (ValidationBehavior, AddOpenBehavior)
+- JWT structure (Header.Payload.Signature, claims, signing)
+- GlobalExceptionMiddleware (400/401/409/500 mapping)
+- Database-per-service pattern
+
+---
+
+## Day 6 Plan
+1. **Quick memory check** (5 questions rapid-fire, no hints)
+2. **Practice weak areas** — JWT flow and OutboxWorker scaling (say out loud)
+3. **Mock Interview Round 2** — same 6 questions, no hints, target 8/10 average
+4. **Final assessment** — is student ready for interview?
+
+---
+
+## Quick Reference — Key Answers
+
+**Acks.All:** All Kafka BROKER REPLICAS must confirm they stored the message before considering it published.
+
+**Outbox Pattern:** Save business data + event in ONE transaction. Background worker publishes to Kafka. Solves dual-write problem. At-least-once delivery.
+
+**CompensateAsync:** marks report as Failed in DB → publishes ReportFailed event to Kafka → NotificationService sends alert.
+
+**AddScoped:** One instance per HTTP request, shared within that request.
+**AddSingleton:** One instance for entire app lifetime.
+**AddTransient:** New instance every injection (rare).
+
+**ClockSkew = TimeSpan.Zero:** Zero grace period after JWT expiry. Token rejected exactly on time.
+
+**Idempotent Consumer:** Check if eventId already processed → skip if yes. Protects against duplicate delivery.
+
+**Saga vs DB Transaction:** DB transaction works in ONE database. Saga spans external services (PDF, email) that CANNOT be rolled back. Forward compensation instead.
+
+**Database per service:** Independence (fault isolation), no hidden coupling, own data model, can use different DB technology per service.
+
+**CQRS:** Command = changes state (write). Query = reads data (never changes). MediatR routes each to correct handler.
+
+**Partition key in Kafka:** hash(key) % numPartitions = partition number. Same key = same partition = ordered delivery.
+
+**Kafka offset:** Bookmark of where consumer stopped. Commit = "I read up to here." Messages NOT deleted. Multiple consumer groups can read same messages independently.
+
+**SELECT FOR UPDATE SKIP LOCKED:** Multiple OutboxWorker instances each take different rows to process without conflict.
